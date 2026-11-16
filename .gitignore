@@ -1,0 +1,8 @@
+dist/
+.pytest_cache/
+.test-tmp/
+__pycache__/
+*.pyc
+*.debug
+weidu_external/
+chriz_iwd_party_dialog.log
