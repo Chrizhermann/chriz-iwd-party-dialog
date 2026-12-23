@@ -49,3 +49,13 @@
        the Paladin reply if any living party member in the area is not a Paladin.
      - **Vexing Thoughts (`DVEXING`)**: Accepting the *Vexed Armor* quest remains available
        alongside the Blackguard reply if any living party member in the area is not a Blackguard.
+
+5. **Live In-Game EEex Toggle (IWD:EE Only)**
+   - Registers a live toggle (*Party-Wide Class, Kit & Race Dialogue Checks* / *Gruppenweite
+     Klassen-, Kit- & Rassen-Dialoge*, default **On**) in the shared `_G.CZQoL_Options` EEex
+     Options hub (shows standalone tab *Party Dialogue* / *Gruppen-Dialoge*, or merges into
+     *Chriz QoL* when paired with another Chriz QoL mod such as *Summon Formations*).
+   - Persists in `Baldur.lua` under `[Chriz IWD Party Dialog] / Party Wide Dialogue Checks`.
+   - Turning it off or back on leaves dialogue files and saves untouched and takes effect cleanly
+     starting with the next conversation.
+   - Deliberately scoped to **IWD:EE only** (no BG1/BG2/EET port).

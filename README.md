@@ -24,6 +24,9 @@ Included in **[Chriz Easy IWD](https://bg.chrizfader.org/iwd)** · Download stan
   as the active speaker and receives class-specific dialogue rewards.
 - **Personal talks stay personal:** Direct conversations with joined companions (friendships,
   romances, banters, player-initiated talks) still check `Player1` only.
+- **Live in-game toggle (IWD:EE only):** Toggle on or off anytime inside EEex Options (*Party
+  Dialogue*, or merged into *Chriz QoL* alongside other Chriz QoL mods); defaults to **On** and
+  applies starting with the next conversation.
 
 ### Requirements
 
