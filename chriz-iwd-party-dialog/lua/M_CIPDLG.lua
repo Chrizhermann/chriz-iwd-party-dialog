@@ -1,4 +1,4 @@
--- Chriz IWD Party Dialog 0.1.0. Windows x64, IWD:EE 2.7.3.0, EEex.
+-- Chriz IWD Party Dialog 0.2.0. Windows x64, IWD:EE 2.7.3.0, EEex.
 -- Evaluates world/quest dialogue Class, Kit, ClassLevel*, OriginalClass, and Race checks across all
 -- living party members in the current area, deduplicates identical multi-check replies, and switches
 -- the active dialogue speaker and tokens (<GABBER>, <RACE>, <CLASS>, <PRO_*>, etc.) cleanly.
@@ -22,10 +22,238 @@ local BLOCKING_EXCEPTION_DLGS = {
     ['DVEXING'] = true, -- Blackguard normally cannot accept Vexed Armor quest (Vexed_Quest=1)
 }
 
+local INI_SECTION = 'Chriz IWD Party Dialog'
+local INI_KEY = 'Party Wide Dialogue Checks'
+
 CZIwdPartyDialog = CZIwdPartyDialog or { status = 'not initialized' }
 local state = CZIwdPartyDialog
 if state.queued then return end
 state.queued = true
+
+state.config = state.config or { enabled = 1 }
+if state.config.enabled == nil then state.config.enabled = 1 end
+
+local function normalizeFlag(val, defaultVal)
+    if val == nil then return defaultVal end
+    if type(val) == 'boolean' then return val and 1 or 0 end
+    local num = tonumber(val)
+    if num == nil then return defaultVal end
+    return (num ~= 0) and 1 or 0
+end
+
+local function isEnabled()
+    return normalizeFlag(state.config and state.config.enabled, 1) ~= 0
+end
+state.isEnabled = isEnabled
+
+local function loadConfigFromINI()
+    if type(Infinity_GetINIValue) ~= 'function' then return end
+    local ok, val = pcall(Infinity_GetINIValue, INI_SECTION, INI_KEY, 1)
+    if ok and val ~= nil then
+        state.config.enabled = normalizeFlag(val, 1)
+    end
+end
+state.loadConfigFromINI = loadConfigFromINI
+
+local function syncConfigFromOptions()
+    local opt = state._options and state._options.enabled or nil
+    if opt and type(opt.get) == 'function' then
+        local ok, val = pcall(function() return opt:get() end)
+        if ok and val ~= nil then
+            state.config.enabled = normalizeFlag(val, 1)
+            return
+        end
+    end
+    loadConfigFromINI()
+end
+state.syncConfigFromOptions = syncConfigFromOptions
+
+local syncingOption = false
+local function setEnabled(val, skipPersist)
+    local num = normalizeFlag(val, 1)
+    state.config.enabled = num
+    if not skipPersist and type(Infinity_SetINIValue) == 'function' then
+        pcall(Infinity_SetINIValue, INI_SECTION, INI_KEY, num)
+    end
+    local opt = state._options and state._options.enabled or nil
+    if not syncingOption and opt and type(opt.set) == 'function' then
+        local okGet, cur = false, nil
+        if type(opt.get) == 'function' then
+            okGet, cur = pcall(function() return opt:get() end)
+        end
+        if not okGet or normalizeFlag(cur, -1) ~= num then
+            syncingOption = true
+            pcall(function() opt:set(num) end)
+            syncingOption = false
+        end
+    end
+    return num == 1
+end
+state.setEnabled = setEnabled
+
+local UI_STRINGS = {
+    en = {
+        tab_standalone = 'Party Dialogue',
+        tab_shared = 'Chriz QoL',
+        header = 'Party Dialogue',
+        header_desc = 'Controls party-wide class, kit, and race checks during world and quest dialogues (IWD:EE).',
+        enabled_label = 'Party-Wide Class, Kit & Race Dialogue Checks',
+        enabled_desc = 'When enabled, world and quest dialogues check all living party members in the same area for class, kit, class level, original class, and race options, and let the matching member speak. Companion personal talks always stay on Player1. Changes apply starting with the next dialogue.',
+    },
+    de = {
+        tab_standalone = 'Gruppen-Dialoge',
+        tab_shared = 'Chriz QoL',
+        header = 'Gruppen-Dialoge',
+        header_desc = 'Steuert gruppenweite Klassen-, Kit- und Rassen-Pr\195\188fungen in Welt- und Quest-Dialogen (IWD:EE).',
+        enabled_label = 'Gruppenweite Klassen-, Kit- & Rassen-Dialoge',
+        enabled_desc = 'Pr\195\188ft in Welt- und Quest-Dialogen alle lebenden Gruppenmitglieder in derselben Karte auf Klassen-, Kit-, Stufen- und Rassen-Optionen und l\195\164sst das passende Mitglied sprechen. Pers\195\182nliche Begleiter-Dialoge bleiben immer bei Player1. \195\132nderungen greifen ab dem n\195\164chsten Dialog.',
+    },
+}
+
+local function detectLang()
+    if type(Infinity_GetINIString) == 'function' then
+        local ok, lang = pcall(Infinity_GetINIString, 'Language', 'Text', 'en_US')
+        if ok and type(lang) == 'string' and lang:sub(1, 2):lower() == 'de' then
+            return 'de'
+        end
+    end
+    return 'en'
+end
+
+local function localize(key)
+    local pack = UI_STRINGS[detectLang()] or UI_STRINGS.en
+    return pack[key] or UI_STRINGS.en[key] or key
+end
+
+local function populateUiStrings()
+    _G.uiStrings = _G.uiStrings or {}
+    local u = _G.uiStrings
+    u.CZQoL_TabTitle = localize('tab_shared')
+    u.CIPDLG_TabTitle = localize('tab_standalone')
+    u.CIPDLG_Header = localize('header')
+    u.CIPDLG_Header_Desc = localize('header_desc')
+    u.CIPDLG_Enabled = localize('enabled_label')
+    u.CIPDLG_Enabled_Desc = localize('enabled_desc')
+end
+
+local function buildDisplayEntries()
+    if not (EEex_Options_DisplayEntry and EEex_Options_ToggleWidget) then return {} end
+    return {
+        {
+            EEex_Options_DisplayEntry.new({
+                ['optionID'] = 'CIPDLG_Enabled',
+                ['label'] = 'CIPDLG_Enabled',
+                ['description'] = 'CIPDLG_Enabled_Desc',
+                ['widget'] = EEex_Options_ToggleWidget.new(),
+            }),
+        },
+    }
+end
+
+local function registerSharedQoLSection(section)
+    _G.CZQoL_Options = _G.CZQoL_Options or { sections = {}, tabQueued = false }
+    local hub = _G.CZQoL_Options
+
+    local replaced = false
+    for i = 1, #hub.sections do
+        if hub.sections[i].id == section.id then
+            hub.sections[i] = section
+            replaced = true
+            break
+        end
+    end
+    if not replaced then
+        hub.sections[#hub.sections + 1] = section
+    end
+
+    if not hub.tabQueued and type(EEex_Options_AddTab) == 'function' then
+        hub.tabQueued = true
+        local function flushHubTab()
+            if hub.tabAdded then return end
+            hub.tabAdded = true
+            populateUiStrings()
+            local tabLabel = (#hub.sections == 1 and hub.sections[1].standaloneLabel) or 'CZQoL_TabTitle'
+            EEex_Options_AddTab(tabLabel, function()
+                local flat = {}
+                for i = 1, #hub.sections do
+                    local ok, secGroups = pcall(hub.sections[i].provider)
+                    if ok and type(secGroups) == 'table' then
+                        for g = 1, #secGroups do
+                            local grp = secGroups[g]
+                            if type(grp) == 'table' then
+                                for e = 1, #grp do
+                                    flat[#flat + 1] = grp[e]
+                                end
+                            end
+                        end
+                    end
+                end
+                local groups, cur = {}, {}
+                for i = 1, #flat do
+                    cur[#cur + 1] = flat[i]
+                    if #cur >= 8 then
+                        groups[#groups + 1] = cur
+                        cur = {}
+                    end
+                end
+                if #cur > 0 then groups[#groups + 1] = cur end
+                return groups
+            end)
+        end
+        if type(EEex_GameState_AddInitializedListener) == 'function' then
+            EEex_GameState_AddInitializedListener(flushHubTab)
+        else
+            flushHubTab()
+        end
+    end
+end
+
+local function registerOptions()
+    populateUiStrings()
+
+    if type(EEex_Menu_AddTranslationLoadedListener) == 'function' then
+        pcall(EEex_Menu_AddTranslationLoadedListener, populateUiStrings)
+    end
+    if type(EEex_Menu_AddAfterMainFileLoadedListener) == 'function' then
+        pcall(EEex_Menu_AddAfterMainFileLoadedListener, function()
+            populateUiStrings()
+            syncConfigFromOptions()
+        end)
+    end
+
+    if not (EEex_Options_Register and EEex_Options_Option and EEex_Options_DisplayEntry
+        and EEex_Options_ToggleType and EEex_Options_ToggleWidget
+        and EEex_Options_ClampedAccessor and EEex_Options_NumberLuaStorage) then
+        loadConfigFromINI()
+        return
+    end
+
+    state._options = state._options or {}
+    local opt = EEex_Options_Register('CIPDLG_Enabled', EEex_Options_Option.new({
+        ['default'] = 1,
+        ['type'] = EEex_Options_ToggleType.new(),
+        ['accessor'] = EEex_Options_ClampedAccessor.new({ ['min'] = 0, ['max'] = 1 }),
+        ['storage'] = EEex_Options_NumberLuaStorage.new({
+            ['section'] = INI_SECTION,
+            ['key'] = INI_KEY,
+        }),
+        ['onChange'] = function(self)
+            if syncingOption then return end
+            local ok, val = pcall(function() return self:get() end)
+            if ok and val ~= nil then
+                state.config.enabled = normalizeFlag(val, 1)
+            end
+        end,
+    }))
+    state._options.enabled = opt
+    syncConfigFromOptions()
+
+    registerSharedQoLSection({
+        id = 'chriz_iwd_party_dialog',
+        standaloneLabel = 'CIPDLG_TabTitle',
+        provider = buildDisplayEntries,
+    })
+end
 
 local session = {
     active = false,
@@ -579,6 +807,7 @@ end
 
 function CIPDLG_BeforeStartDialog(dialogPtr, speakerPtr, worldPtr)
     resetSession()
+    if not isEnabled() then return end
     if not EEex_PtrToUD then return end
     local okSpk, speaker = pcall(EEex_PtrToUD, speakerPtr, 'CGameSprite')
     local okDlg, dialog = pcall(EEex_PtrToUD, dialogPtr, 'CGameDialogSprite')
@@ -1228,7 +1457,10 @@ if type(EEex_LuaCallReturnType) ~= 'table' then
     return
 end
 
+pcall(registerOptions)
+
 EEex_GameState_AddInitializedListener(function()
+    pcall(syncConfigFromOptions)
     if state.attempted then return end
     state.attempted = true
     local ok, err = pcall(install)

@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.2.0 - 2026-12-28
+
+- **Live EEex Options toggle (IWD:EE only):** Adds an in-game toggle (*Party-Wide Class, Kit & Race Dialogue Checks*, default **On**, persisted in `Baldur.lua`) under *Options -> EEex Options*.
+- **Shared *Chriz QoL* hub:** Shows a standalone *Party Dialogue* / *Gruppen-Dialoge* tab when installed alone and merges cleanly into a compact single-column *Chriz QoL* tab alongside *Round Clock* and *Summon Formations* (`<= 8` entries/column, zero right-edge clipping). Bilingual EN / DE labels; changes take effect starting with the next dialogue.
+
 ## v0.1.0 - 2026-11-17
 
 - Initial standalone release for Icewind Dale: Enhanced Edition 2.7.3.0 (Windows x64 + EEex).

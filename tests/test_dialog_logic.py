@@ -816,3 +816,122 @@ def test_real_modded_iwdee_dlg_corpus_classification() -> None:
     assert mode_counts.get(b"POSITIVE_ANY", 0) >= 350
     assert mode_counts.get(b"NEGATIVE_FALLBACK_ALL", 0) >= 70
     assert mode_counts.get(b"NEGATIVE_BLOCK_EXCEPTION_ANY", 0) >= 5
+
+
+@pytest.mark.parametrize("runtime", ("lua52", "luajit21"))
+def test_live_toggle_controls_session_and_preserves_orig_results(runtime: str) -> None:
+    r = make_env(runtime)
+    r.lua.execute(rb"""
+        local iniStore = {}
+        Infinity_GetINIValue = function(sec, key, def)
+            local s = iniStore[sec]
+            if s and s[key] ~= nil then return s[key] end
+            return def
+        end
+        Infinity_SetINIValue = function(sec, key, val)
+            iniStore[sec] = iniStore[sec] or {}
+            iniStore[sec][key] = val
+        end
+
+        assert(CZIwdPartyDialog.isEnabled() == true)
+
+        local area1 = makeArea('AR1000')
+        local p1 = makeSprite{ id = 1, name = 'Fighter', portrait = 0, class = 2, race = 1, area = area1 }
+        local p2 = makeSprite{ id = 2, name = 'Bard', portrait = 1, class = 5, race = 1, area = area1 }
+        local npc = makeSprite{ id = 10, name = 'NPC', portrait = -1, area = area1 }
+        npc.lastTalkedToId = p1.m_id
+        local dlg = makeDialog('DARUNDEL', p1.m_id)
+        local repBard = makeReply{
+            cond = makeCondition({ makeTrigger{ tid = 0x400C, spec0 = 27, specID = 206 } }),
+            strref = 900,
+        }
+
+        -- Disable live: INI persisted, next dialog leaves session inactive and returns origResult unchanged.
+        assert(CZIwdPartyDialog.setEnabled(0) == false)
+        assert(iniStore['Chriz IWD Party Dialog']['Party Wide Dialogue Checks'] == 0)
+        assert(CZIwdPartyDialog.isEnabled() == false)
+
+        CIPDLG_BeforeStartDialog(dlg.__ptr, npc.__ptr, worldObj.__ptr)
+        assert(CZIwdPartyDialog.session.active == false)
+        assert(CIPDLG_AfterReplyHold(repBard.__ptr, npc.__ptr, 3, 0) == 0)
+        assert(CIPDLG_AfterReplyHold(repBard.__ptr, npc.__ptr, 3, 1) == 1)
+
+        -- Re-enable live: INI persisted, next dialog resumes party-wide checks.
+        assert(CZIwdPartyDialog.setEnabled(1) == true)
+        assert(iniStore['Chriz IWD Party Dialog']['Party Wide Dialogue Checks'] == 1)
+        CIPDLG_BeforeStartDialog(dlg.__ptr, npc.__ptr, worldObj.__ptr)
+        assert(CZIwdPartyDialog.session.active == true)
+        assert(CIPDLG_AfterReplyHold(repBard.__ptr, npc.__ptr, 3, 0) == 1)
+        assert(CZIwdPartyDialog.session.replyWinners[repBard.__ptr] == p2.m_id)
+
+        -- Reload preference from INI.
+        iniStore['Chriz IWD Party Dialog']['Party Wide Dialogue Checks'] = 0
+        CZIwdPartyDialog.loadConfigFromINI()
+        assert(CZIwdPartyDialog.isEnabled() == false)
+    """)
+
+
+@pytest.mark.parametrize("runtime", ("lua52", "luajit21"))
+def test_options_hub_registration_and_de_en_strings(runtime: str) -> None:
+    for lang, expected_tab in ((b"en_US", b"Party Dialogue"), (b"de_DE", b"Gruppen-Dialoge")):
+        env = Runtime(runtime=runtime)
+        env.lua.globals()[b"testLang"] = lang
+        env.lua.execute(rb"""
+            registeredOpts = {}
+            addedTabs = {}
+            iniValues = { ['Chriz IWD Party Dialog'] = { ['Party Wide Dialogue Checks'] = 0 } }
+            Infinity_GetINIString = function(sec, key, def)
+                if sec == 'Language' and key == 'Text' then return testLang end
+                return def
+            end
+            Infinity_GetINIValue = function(sec, key, def)
+                local s = iniValues[sec]
+                if s and s[key] ~= nil then return s[key] end
+                return def
+            end
+            Infinity_SetINIValue = function(sec, key, val)
+                iniValues[sec] = iniValues[sec] or {}
+                iniValues[sec][key] = val
+            end
+            local function mkCls()
+                return { new = function(cfg) return cfg or {} end }
+            end
+            EEex_Options_Option = mkCls()
+            EEex_Options_DisplayEntry = mkCls()
+            EEex_Options_ToggleType = mkCls()
+            EEex_Options_ToggleWidget = mkCls()
+            EEex_Options_ClampedAccessor = mkCls()
+            EEex_Options_NumberLuaStorage = mkCls()
+            EEex_Options_Register = function(id, cfg)
+                local val = (cfg.storage and Infinity_GetINIValue(cfg.storage.section, cfg.storage.key, cfg.default))
+                if val == nil then val = cfg.default end
+                local opt = {
+                    cfg = cfg,
+                    val = val,
+                    get = function(self) return self.val end,
+                    set = function(self, v)
+                        self.val = v
+                        if cfg.storage then Infinity_SetINIValue(cfg.storage.section, cfg.storage.key, v) end
+                        if cfg.onChange then cfg.onChange(self) end
+                    end,
+                }
+                registeredOpts[id] = opt
+                return opt
+            end
+            EEex_Options_AddTab = function(label, provider)
+                addedTabs[#addedTabs + 1] = { label = label, provider = provider }
+            end
+        """)
+        env.run()
+        env.lua.execute(b"for _, fn in ipairs(Meter.allInitListeners or {Meter.listener}) do fn() end")
+        assert env.lua.globals()[b"CZIwdPartyDialog"][b"isEnabled"]() is False
+        assert env.lua.globals()[b"uiStrings"][b"CIPDLG_TabTitle"] == expected_tab
+        assert env.lua.globals()[b"CZQoL_Options"][b"sections"][1][b"id"] == b"chriz_iwd_party_dialog"
+        assert env.lua.globals()[b"registeredOpts"][b"CIPDLG_Enabled"] is not None
+        env.lua.execute(b"registeredOpts['CIPDLG_Enabled']:set(1)")
+        assert env.lua.globals()[b"CZIwdPartyDialog"][b"isEnabled"]() is True
+        assert env.lua.globals()[b"iniValues"][b"Chriz IWD Party Dialog"][b"Party Wide Dialogue Checks"] == 1
+        # Verify hub tab provider returns entries
+        assert len(env.lua.globals()[b"addedTabs"]) == 1 or env.lua.globals()[b"CZQoL_Options"][b"tabQueued"] is True
+        groups = env.lua.globals()[b"CZQoL_Options"][b"sections"][1][b"provider"]()
+        assert groups[1][1][b"optionID"] == b"CIPDLG_Enabled"

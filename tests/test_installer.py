@@ -115,7 +115,7 @@ def test_install_reinstall_uninstall_preserves_game_files(weidu: Path, tmp_path:
         invoke_weidu(weidu, tmp_path, TP2, "--force-install-list", "0")
         assert (tmp_path / "override" / "M_CIPDLG.lua").read_bytes() == SOURCE.read_bytes()
         rows = active_rows(tmp_path)
-        assert len(rows) == 1 and "#0 #0" in rows[0] and "v0.1.0" in rows[0]
+        assert len(rows) == 1 and "#0 #0" in rows[0] and "v0.2.0" in rows[0]
         for rel, data in preserved.items():
             assert (tmp_path / rel).read_bytes() == data
 
@@ -160,10 +160,10 @@ def test_build_release_archive_is_reproducible_and_installable(weidu: Path, tmp_
     spec.loader.exec_module(mod)
 
     out1, out2 = tmp_path / "out1", tmp_path / "out2"
-    zip1, sha1 = mod.build_release("0.1.0", weidu, out1)
-    zip2, _ = mod.build_release("v0.1.0", weidu, out2)
+    zip1, sha1 = mod.build_release("0.2.0", weidu, out1)
+    zip2, _ = mod.build_release("v0.2.0", weidu, out2)
     assert zip1.read_bytes() == zip2.read_bytes()
-    assert sha1.read_text(encoding="utf-8").endswith(f"  {MOD_FOLDER}-v0.1.0.zip\n")
+    assert sha1.read_text(encoding="utf-8").endswith(f"  {MOD_FOLDER}-v0.2.0.zip\n")
 
     game = tmp_path / "game"
     prepare_fake_game(game, eeex=True)
