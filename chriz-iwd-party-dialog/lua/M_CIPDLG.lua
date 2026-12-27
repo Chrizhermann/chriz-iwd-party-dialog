@@ -1,4 +1,4 @@
--- Chriz IWD Party Dialog 0.1.0. Windows x64, IWD:EE 2.7.3.0, EEex.
+-- Chriz IWD Party Dialog 0.2.0. Windows x64, IWD:EE 2.7.3.0, EEex.
 -- Evaluates world/quest dialogue Class, Kit, ClassLevel*, OriginalClass, and Race checks across all
 -- living party members in the current area, deduplicates identical multi-check replies, and switches
 -- the active dialogue speaker and tokens (<GABBER>, <RACE>, <CLASS>, <PRO_*>, etc.) cleanly.
@@ -174,15 +174,29 @@ local function registerSharedQoLSection(section)
             populateUiStrings()
             local tabLabel = (#hub.sections == 1 and hub.sections[1].standaloneLabel) or 'CZQoL_TabTitle'
             EEex_Options_AddTab(tabLabel, function()
-                local groups = {}
+                local flat = {}
                 for i = 1, #hub.sections do
                     local ok, secGroups = pcall(hub.sections[i].provider)
                     if ok and type(secGroups) == 'table' then
                         for g = 1, #secGroups do
-                            groups[#groups + 1] = secGroups[g]
+                            local grp = secGroups[g]
+                            if type(grp) == 'table' then
+                                for e = 1, #grp do
+                                    flat[#flat + 1] = grp[e]
+                                end
+                            end
                         end
                     end
                 end
+                local groups, cur = {}, {}
+                for i = 1, #flat do
+                    cur[#cur + 1] = flat[i]
+                    if #cur >= 8 then
+                        groups[#groups + 1] = cur
+                        cur = {}
+                    end
+                end
+                if #cur > 0 then groups[#groups + 1] = cur end
                 return groups
             end)
         end
